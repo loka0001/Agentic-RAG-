@@ -1,5 +1,8 @@
-langchain
-langchain-openai
-dotenv
-fastapi
-uvicorn
+fastapi>=0.115
+uvicorn>=0.30
+python-multipart>=0.0.9
+pydantic>=2.7
+python-dotenv>=1.0
+langchain>=1.0
+langchain-openai>=1.0
+langgraph>=1.0

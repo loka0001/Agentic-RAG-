@@ -1,25 +1,25 @@
+import logging
+import re
+
+from agents.llm import make_model
 from schemas.patient_input import PatientInput
 from schemas.structured_patient_data import StructuredPatientData
-from langchain.agents import create_agent
-from langchain_openai import ChatOpenAI
-from langgraph.checkpoint.memory import InMemorySaver
-from langchain.agents.structured_output import ToolStrategy
-from dotenv import load_dotenv
-import os
 
-load_dotenv()
+
+logger = logging.getLogger(__name__)
+
+
+def split_items(text):
+    """Split free text on lines, commas, semicolons and the word 'and' (or Arabic 'و')."""
+    parts = re.split(r"[\n;,،]|\band\b|\sو\s", text or "", flags=re.IGNORECASE)
+    return list(dict.fromkeys(p.strip(" .-\t") for p in parts if p.strip(" .-\t")))
 
 
 class InteractionAgent:
-    """Agent responsible for parsing raw multi-modal inputs."""
+    """Turns raw patient input into structured data."""
 
     def __init__(self):
-        self.model = ChatOpenAI(
-            model="gpt-4o",
-            api_key=os.getenv("GITHUB_TOKEN"), # اتأكدي إن الاسم هنا GITHUB_TOKEN
-            base_url="https://models.inference.ai.azure.com",
-            temperature=0.6,
-        )
+        self.model = make_model()
         self.system_prompt = """
                             You are a medical data structuring assistant.
 
@@ -67,30 +67,43 @@ class InteractionAgent:
                             Do not include explanations.
                             """
 
-        self.agent = create_agent(
-            model=self.model,
-            system_prompt=self.system_prompt,
-            checkpointer=InMemorySaver(),
-            response_format=ToolStrategy(StructuredPatientData),
-        )
+        # No checkpointer: each submission is read on its own, so one patient's
+        # data never enters another patient's context.
+        self.agent = None
+        if self.model is not None:
+            from langchain.agents import create_agent
+            from langchain.agents.structured_output import ToolStrategy
 
-    def process_raw_input(
-        self, raw_input: PatientInput, thread_id="1"
-    ) -> StructuredPatientData:
-        messages = self._prepare_messages(raw_input)
-        result = self.agent.invoke(
-            {"messages": messages},
-            {"configurable": {"thread_id": thread_id}},
+            self.agent = create_agent(
+                model=self.model,
+                system_prompt=self.system_prompt,
+                response_format=ToolStrategy(StructuredPatientData),
+            )
+
+    def process_raw_input(self, raw_input: PatientInput) -> StructuredPatientData:
+        if self.agent is not None:
+            try:
+                result = self.agent.invoke({"messages": self._prepare_messages(raw_input)})
+                return result["structured_response"]
+            except Exception:
+                logger.exception("Model structuring failed; using rules")
+        return StructuredPatientData(
+            patient_info=dict(raw_input.patient_info),
+            surgery_protocol=split_items(raw_input.surgery_protocol),
+            parsed_symptoms=split_items(raw_input.symptoms),
+            medications_list=split_items(raw_input.medications),
+            images_descriptions=[m.description for m in raw_input.images or []],
+            documents_descriptions=[m.description for m in raw_input.documents or []],
         )
-        return result["structured_response"]
 
     def _analyze_file(self, message):
+        from langchain.agents import create_agent
+
         analysis_agent=create_agent(
             model=self.model,
             system_prompt="Your role extract data from medical images or medical documents and describtion",
         )
-        result=analysis_agent.invoke(message)
-        print(result["messages"][-1].content_blocks[0]["text"])
+        result=analysis_agent.invoke({"messages": [message]})
         return result["messages"][-1].content_blocks[0]["text"]
 
     def _prepare_messages(self, raw_input: PatientInput):

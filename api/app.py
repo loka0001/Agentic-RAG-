@@ -1,32 +1,40 @@
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
-import sys
-import os
-import json
 import base64
+import json
 from typing import List, Optional
-from agents.patient_mentor_agent import PatientMentorAgent
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+
+from orchestrator import SystemOrchestrator
+from schemas.doctor_feedback import DoctorFeedback
 from schemas.mentor_state import MentorState
+from schemas.patient_feedback import PatientFeedback
+from schemas.patient_input import MediaItem, PatientInput
 from schemas.recovery_plan import RecoveryPlan
-from dotenv import load_dotenv
-import os
-
-load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
-
-
-# Add root directory to path to allow importing from root-level modules
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from agents.interaction_agent import InteractionAgent
-from schemas.patient_input import PatientInput, MediaItem
 
 app = FastAPI(
-    title="Interaction Agent Test API",
-    description="Simple API to test the Interaction Agent with file uploads",
+    title="Post-surgery care prototype",
+    description="Triage, doctor review and follow-up. A prototype, not a medical device.",
     version="1.0.0"
 )
 
-# Initialize only the Interaction Agent for testing
-interaction_agent = InteractionAgent()
+orchestrator = SystemOrchestrator()
+interaction_agent = orchestrator.interaction_agent
+mentor_agent = orchestrator.mentor_agent
+
+
+@app.post("/api/patients/{patient_id}/report", summary="Submit a patient report")
+def submit_report(patient_id: str, report: PatientInput):
+    return orchestrator.process_raw_input(patient_id, report)
+
+
+@app.post("/api/patients/{patient_id}/doctor-feedback", summary="Doctor approves or edits a pending plan")
+def doctor_feedback(patient_id: str, feedback: DoctorFeedback):
+    return orchestrator.process_doctor_feedback(patient_id, feedback)
+
+
+@app.post("/api/patients/{patient_id}/feedback", summary="Patient sends a follow-up")
+def patient_feedback(patient_id: str, feedback: PatientFeedback):
+    return orchestrator.process_patient_feedback(patient_id, feedback)
 
 @app.post("/api/test-interaction-agent", summary="Test Interaction Agent")
 async def test_interaction_agent(
@@ -35,7 +43,6 @@ async def test_interaction_agent(
     image_descriptions: Optional[List[str]] = Form(None, description="Descriptions corresponding to each image"),
     documents: Optional[List[UploadFile]] = File(None, description="Document files (e.g. PDFs) to upload"),
     document_descriptions: Optional[List[str]] = Form(None, description="Descriptions corresponding to each document"),
-    thread_id: str = Form("test-thread")
 ):
     """
     Takes patient data (as JSON string) along with file uploads (images/documents),
@@ -80,21 +87,19 @@ async def test_interaction_agent(
         )
         
         # Run the agent
-        structured_data = interaction_agent.process_raw_input(patient_input, thread_id=thread_id)
+        structured_data = interaction_agent.process_raw_input(patient_input)
         
         return {"status": "success", "structured_data": structured_data}
         
     except HTTPException:
         raise
     except Exception as e:
-        return {"status": "error", "message": str(e)}
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 @app.get("/", summary="Health check")
 async def health_check():
     """Check if the API is running."""
     return {"status": "healthy"}
-
-mentor_agent = PatientMentorAgent()
 
 @app.post("/api/mentor/initialize", summary="Initialize Patient Recovery Plan")
 async def initialize_mentor_plan(plan: RecoveryPlan):
@@ -140,4 +145,4 @@ async def process_patient_step_update(
             }
 
     except Exception as e:
-        return {"status": "error", "message": str(e)}
+        raise HTTPException(status_code=502, detail="The model call failed.") from e

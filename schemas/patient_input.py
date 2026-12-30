@@ -28,17 +28,21 @@ class PatientInput(BaseModel):
     )
 
     symptoms: Optional[str] = Field(
+        default=None,
         description="Free-text daily report describing symptoms or physical observations."
     )
 
     medications: Optional[str] = Field(
+        default=None,
         description="List of medications the patient is taking, optionally including dosage."
     )
 
     images: Optional[List[MediaItem]] = Field(
+        default=None,
         description="List of medical or recovery-related images."
     )
 
     documents: Optional[List[MediaItem]] = Field(
+        default=None,
         description="List of medical documents such as reports or summaries."
     )

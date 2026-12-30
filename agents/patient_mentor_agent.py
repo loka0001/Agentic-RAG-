@@ -1,13 +1,9 @@
-import os
 from typing import Union, Optional, List, Literal
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
-from langchain.agents import create_agent
-from langchain.agents.structured_output import ToolStrategy
-from langchain_openai import ChatOpenAI
-
+from agents.llm import make_model
 from schemas.recovery_plan import RecoveryPlan
 from schemas.patient_feedback import PatientFeedback
 from schemas.mentor_state import MentorState
@@ -38,12 +34,7 @@ class PatientMentorAgent:
     """Agent responsible for mentoring the patient and tracking progress."""
 
     def __init__(self):
-        self.model = ChatOpenAI(
-            model="gpt-4o",
-            api_key=os.getenv("GITHUB_TOKEN"),
-            base_url="https://models.inference.ai.azure.com",
-            temperature=0.2,
-        )
+        self.model = make_model(temperature=0.2)
 
         self.system_prompt = """
         You are a patient update triage assistant.
@@ -71,11 +62,16 @@ class PatientMentorAgent:
         - Return only structured output matching the schema.
         """
 
-        self.agent = create_agent(
-            model=self.model,
-            system_prompt=self.system_prompt,
-            response_format=ToolStrategy(PatientUpdateDecision),
-        )
+        self.agent = None
+        if self.model is not None:
+            from langchain.agents import create_agent
+            from langchain.agents.structured_output import ToolStrategy
+
+            self.agent = create_agent(
+                model=self.model,
+                system_prompt=self.system_prompt,
+                response_format=ToolStrategy(PatientUpdateDecision),
+            )
 
     def process_confirmed_plan(self, plan: RecoveryPlan) -> MentorState:
         """
@@ -108,6 +104,14 @@ class PatientMentorAgent:
 
         if not text:
             return self._build_feedback("Empty update received.", [])
+
+        if self.agent is None:
+            # Without a model, only an explicit "done" advances; everything else is reviewed.
+            if text.lower().rstrip(".! ") in {"done", "completed", "finished", "تم", "خلصت"}:
+                return self._advance_plan_step(current_state)
+            if text.endswith(("?", "؟")):
+                return self._build_feedback(None, [text])
+            return self._build_feedback(text, [])
 
         current_step_text = self._get_current_step_text(current_state)
 
